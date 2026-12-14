@@ -6,46 +6,89 @@
 <title>لوحة التحكم</title>
 <style>
 body { font-family: Tahoma, sans-serif; margin: 0; display: flex; flex-wrap: wrap; }
-#form { flex: 1 1 18rem; padding: 1rem; }
-label { display: block; margin-bottom: .75rem; }
-input, textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; padding: .4rem; }
+#form { flex: 1 1 20rem; padding: 1rem; max-height: 100vh; overflow: auto; box-sizing: border-box; }
+input, select, textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; padding: .4rem; margin: .25rem 0 .5rem; }
 input[type=color] { height: 2.5rem; padding: 0; }
-button { font: inherit; padding: .7rem 1.5rem; }
+button { font: inherit; padding: .5rem 1rem; margin: .25rem 0; }
+fieldset { margin: 0 0 1rem; }
 iframe { flex: 2 1 22rem; height: 100vh; border: 0; }
 </style>
 </head>
 <body>
-<div id="form"><h2>لوحة التحكم</h2></div>
-<iframe id="preview" src="index.html" title="معاينة الموقع"></iframe>
+<div id="form">
+  <button id="save">تنزيل config.js</button>
+  <label>اسم المتجر<input id="name"></label>
+  <label>اللون<input id="color" type="color"></label>
+  <label>العملة<input id="currency"></label>
+  <label>رقم واتساب (مثال 213555123456)<input id="whatsapp" inputmode="numeric"></label>
+  <label>الأصناف (صنف في كل سطر)<textarea id="categories" rows="4"></textarea></label>
+  <h3>السلع</h3>
+  <div id="list"></div>
+  <button id="add">+ سلعة جديدة</button>
+</div>
+<iframe id="preview" src="index.html" title="معاينة المتجر"></iframe>
 <script src="config.js"></script>
 <script>
-const fields = { name: "اسم الموقع", headline: "العنوان الرئيسي", about: "من أنا", email: "البريد",
-  main: "اللون الرئيسي", bg: "لون الخلفية", text: "لون النص",
-  services: "الخدمات (سطر لكل خدمة، العنوان: الوصف)", works: "الأعمال (العنوان: الوصف)" };
-const data = { ...SITE };
-const form = document.getElementById("form"), preview = document.getElementById("preview");
-const send = () => preview.contentWindow.postMessage(data, "*");
-for (const [key, title] of Object.entries(fields)) {
-  const label = document.createElement("label");
-  const long = ["about", "services", "works"].includes(key);
-  const input = document.createElement(long ? "textarea" : "input");
-  if (["main", "bg", "text"].includes(key)) input.type = "color";
-  if (long) input.rows = 4;
-  input.value = data[key];
-  input.oninput = () => { data[key] = input.value; send(); };
-  label.append(title, input);
-  form.append(label);
-}
-preview.onload = send;
-const save = document.createElement("button");
-save.textContent = "تنزيل config.js";
-save.onclick = () => {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob(["const SITE = " + JSON.stringify(data, null, 2) + ";\n"], { type: "text/javascript" }));
-  a.download = "config.js";
-  a.click();
+const data = structuredClone(STORE);
+const $ = id => document.getElementById(id);
+const make = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+let changed = false;
+const send = () => $("preview").contentWindow.postMessage(data, "*");
+const update = () => { changed = true; send(); };
+
+["name", "color", "currency", "whatsapp"].forEach(k => {
+  $(k).value = data[k];
+  $(k).oninput = () => { data[k] = $(k).value.trim(); update(); };
+});
+$("categories").value = data.categories.join("\n");
+$("categories").onchange = () => {
+  data.categories = $("categories").value.split("\n").map(s => s.trim()).filter(Boolean);
+  list(); update();
 };
-form.append(save);
+
+function shrink(file, done) {
+  const img = new Image();
+  img.onload = () => {
+    const k = Math.min(1, 600 / Math.max(img.width, img.height));
+    const c = make("canvas", { width: img.width * k, height: img.height * k });
+    const x = c.getContext("2d");
+    x.fillStyle = "#fff";
+    x.fillRect(0, 0, c.width, c.height);
+    x.drawImage(img, 0, 0, c.width, c.height);
+    done(c.toDataURL("image/jpeg", .75));
+  };
+  img.src = URL.createObjectURL(file);
+}
+
+function list() {
+  $("list").replaceChildren(...data.products.map((p, i) => {
+    const box = make("fieldset");
+    const name = make("input", { value: p.name, placeholder: "اسم السلعة" });
+    name.oninput = () => { p.name = name.value; update(); };
+    const price = make("input", { type: "number", value: p.price, placeholder: "السعر" });
+    price.oninput = () => { p.price = Number(price.value); update(); };
+    const cat = make("select");
+    cat.append(...["", ...data.categories].map(c => make("option", { value: c, textContent: c || "بدون صنف" })));
+    cat.value = data.categories.includes(p.category) ? p.category : "";
+    cat.onchange = () => { p.category = cat.value; update(); };
+    const file = make("input", { type: "file", accept: "image/*" });
+    file.onchange = () => file.files[0] && shrink(file.files[0], url => { p.image = url; update(); });
+    const del = make("button", { textContent: "حذف السلعة" });
+    del.onclick = () => { data.products.splice(i, 1); list(); update(); };
+    box.append(name, price, cat, file, del);
+    return box;
+  }));
+}
+
+$("add").onclick = () => { data.products.push({ name: "سلعة جديدة", price: 0, category: "", image: "" }); list(); update(); };
+$("save").onclick = () => {
+  const blob = new Blob(["const STORE = " + JSON.stringify(data) + ";\n"], { type: "text/javascript" });
+  make("a", { href: URL.createObjectURL(blob), download: "config.js" }).click();
+  changed = false;
+};
+addEventListener("beforeunload", e => { if (changed) e.preventDefault(); });
+$("preview").onload = send;
+list();
 </script>
 </body>
 </html>
